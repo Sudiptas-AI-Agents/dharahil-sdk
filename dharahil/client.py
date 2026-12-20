@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import urllib.parse
@@ -24,6 +25,20 @@ def idempotency_key(run_id: str, tool_name: str, tool_args: Dict[str, Any]) -> s
     while a different call never does. Matches the MCP server's scheme."""
     canonical = json.dumps([run_id, tool_name, tool_args], sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def card_copy(
+    args: Dict[str, Any], original_args: Dict[str, Any], card_args: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """The card copy of revised args: an unchanged value keeps its ``card_args``
+    preview; everything else gets ``redact()``."""
+    redacted, _ = redact(args)
+    if isinstance(card_args, dict):
+        previews, _ = redact(card_args)
+        for key, value in args.items():
+            if key in previews and key in original_args and value == original_args[key]:
+                redacted[key] = previews[key]
+    return redacted
 
 
 class DharaHILClient(ToolExecutionInterceptor):
@@ -56,7 +71,8 @@ class DharaHILClient(ToolExecutionInterceptor):
         else:
             ctx = context
 
-        redacted_args, _ = redact(tool_args)
+        card_args = ctx.get("card_args")
+        redacted_args, _ = redact(card_args if isinstance(card_args, dict) else tool_args)
 
         risk_level = ctx.get("risk_level", "MEDIUM")
         tags: List[str] = ctx.get("tags", [])
@@ -289,6 +305,7 @@ class DharaHILClient(ToolExecutionInterceptor):
         request_id = result.request_id
         current_version = 1
         current_args = dict(tool_args)
+        original_args = copy.deepcopy(tool_args)  # on_revise may mutate in place
 
         while True:
             decision_data = await self.wait_for_decision(
@@ -357,7 +374,7 @@ class DharaHILClient(ToolExecutionInterceptor):
                 # Call the revision callback to compute new args.
                 updated_args = await on_revise(current_args, revise_input, revise_patch)
                 current_args = updated_args
-                redacted_args, _ = redact(current_args)
+                redacted_args = card_copy(current_args, original_args, ctx.get("card_args"))
 
                 proposal_resp = await self.submit_proposal_update(
                     request_id,
