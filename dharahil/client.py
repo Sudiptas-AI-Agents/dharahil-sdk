@@ -71,8 +71,7 @@ class DharaHILClient(ToolExecutionInterceptor):
         else:
             ctx = context
 
-        card_args = ctx.get("card_args")
-        redacted_args, _ = redact(card_args if isinstance(card_args, dict) else tool_args)
+        redacted_args = card_copy(tool_args, tool_args, ctx.get("card_args"))
 
         risk_level = ctx.get("risk_level", "MEDIUM")
         tags: List[str] = ctx.get("tags", [])

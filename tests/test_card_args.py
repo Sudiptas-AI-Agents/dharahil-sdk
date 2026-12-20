@@ -58,6 +58,13 @@ async def test_card_args_replace_card_copy_only(client, context):
     assert payload["tool_args"] == ARGS
 
 
+@pytest.mark.asyncio
+async def test_partial_card_args_keeps_every_argument(client):
+    payload = await _sent(client, {"run_id": "r1", "card_args": {"body": PREVIEWS["body"]}})
+    assert payload["tool_args_redacted"] == {**redact(ARGS)[0], "body": PREVIEWS["body"]}
+    assert payload["tool_args"] == ARGS
+
+
 def test_to_dict_includes_card_args_only_when_set():
     assert ToolContext(agent_id="a", run_id="r", card_args=PREVIEWS).to_dict()["card_args"] == PREVIEWS
     assert "card_args" not in ToolContext(agent_id="a", run_id="r").to_dict()
