@@ -41,9 +41,10 @@ class ToolContext:
     decision_url: str = ""
     metadata: dict[str, str] = field(default_factory=dict)
     display: DisplayHints | None = None
+    card_args: dict | None = None
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "agent_id": self.agent_id,
             "run_id": self.run_id,
             "step_id": self.step_id,
@@ -55,3 +56,6 @@ class ToolContext:
             "metadata": self.metadata,
             "display": self.display.to_dict() if self.display else None,
         }
+        if self.card_args is not None:
+            d["card_args"] = self.card_args
+        return d

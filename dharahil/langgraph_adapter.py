@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import Any, Callable, Dict, Awaitable
 
 try:  # LangGraph >= 0.2.57 (and all 1.x) export interrupt from langgraph.types
@@ -7,9 +8,8 @@ try:  # LangGraph >= 0.2.57 (and all 1.x) export interrupt from langgraph.types
 except ImportError:  # pragma: no cover - older LangGraph
     from langgraph.graph import interrupt  # type: ignore[no-redef]
 
-from .client import DharaHILClient
+from .client import DharaHILClient, card_copy
 from .interceptor import InterceptorAction
-from .redaction import redact
 
 
 ToolCallable = Callable[..., Awaitable[Any]]
@@ -58,6 +58,7 @@ def wrap_tool_with_dharahil(
     async def wrapped_tool(*args: Any, **kwargs: Any) -> Any:
         context: Dict[str, Any] = kwargs.pop("_dhara_context", {})
 
+        original_args = copy.deepcopy(kwargs)
         result = await dhara_client.before_execute(tool_name, kwargs, context)
 
         if result.action == InterceptorAction.ALLOW:
@@ -119,7 +120,7 @@ def wrap_tool_with_dharahil(
                     # submitted this version transition.
                     submit_key = (request_id, current_version)
                     if submit_key not in submitted_versions:
-                        redacted_args, _ = redact(kwargs)
+                        redacted_args = card_copy(kwargs, original_args, context.get("card_args"))
                         proposal_resp = await dhara_client.submit_proposal_update(
                             request_id,
                             version_from=current_version,

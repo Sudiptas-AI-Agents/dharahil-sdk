@@ -146,6 +146,20 @@ redacted, report = redact({
 #                      {"key": "note", "reason": "high_entropy"}]
 ```
 
+### Masked previews
+
+To show the approver a readable preview without the private value, pass `card_args` and tag the request `masked`. The gateway keeps your preview strings on the card. The tool still receives the real `tool_args`.
+
+```python
+context = ToolContext(
+    agent_id="inbox", run_id=run_id,
+    tags=["masked"],
+    card_args={"to": "us***@example.com", "body": "1234 characters"},
+)
+```
+
+`card_args` also works as a key in a dict context. Give a preview for every argument you want to hide. Secret-named keys and credential shapes in previews are still masked. After a revision, an unchanged argument keeps its preview. A changed argument shows its new value with only secrets masked.
+
 ### CrewAI
 
 ```python
