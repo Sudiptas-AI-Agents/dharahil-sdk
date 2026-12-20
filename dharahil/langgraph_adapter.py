@@ -9,6 +9,7 @@ except ImportError:  # pragma: no cover - older LangGraph
     from langgraph.graph import interrupt  # type: ignore[no-redef]
 
 from .client import DharaHILClient, card_copy
+from .errors import Denied, NotExecutable, Rejected
 from .interceptor import InterceptorAction
 
 
@@ -17,13 +18,16 @@ ToolCallable = Callable[..., Awaitable[Any]]
 _EXECUTABLE = {"APPROVED", "AUTO_ALLOWED"}
 
 
-async def _confirmed_args(client: DharaHILClient, request_id: str) -> Dict[str, Any] | None:
+async def _confirmed_args(client: DharaHILClient, request_id: str, tool_name: str) -> Dict[str, Any] | None:
     """Return the approved args from the gateway, or raise if it has not approved."""
     state = await client.get_request(request_id)
     status = state.get("status")
     if status not in _EXECUTABLE:
-        raise RuntimeError(
-            f"DharaHIL has not approved request {request_id} (status={status}); refusing to execute"
+        raise NotExecutable(
+            f"DharaHIL has not approved request {request_id} (status={status}); refusing to execute",
+            tool_name=tool_name,
+            request_id=request_id,
+            status=status,
         )
     return state.get("approved_args")
 
@@ -39,13 +43,13 @@ def wrap_tool_with_dharahil(
 
     The wrapper handles the full approval lifecycle including revisions:
 
-    1. Calls ``before_execute`` — if ALLOW, runs immediately; if DENY, raises.
+    1. Calls ``before_execute`` — if ALLOW, runs immediately; if DENY, raises ``Denied``.
     2. If REQUIRE_APPROVAL, pauses via ``interrupt()`` with the request details.
     3. The orchestrator resumes the graph with a decision payload:
        - ``{"decision": "approve"}`` or ``{"decision": "edit"}`` → confirm the
          gateway status is APPROVED, then execute with the gateway's
          ``approved_args`` (a human may have edited them)
-       - ``{"decision": "reject", "note": "..."}`` → raise RuntimeError
+       - ``{"decision": "reject", "note": "..."}`` → raise ``Rejected``
        - ``{"decision": "revise", "revise_input": "...", "updated_args": {...}}``
          → submit updated proposal, then pause again for the next decision
     4. Revision loop repeats until the human approves or rejects.
@@ -64,7 +68,11 @@ def wrap_tool_with_dharahil(
         if result.action == InterceptorAction.ALLOW:
             return await tool(*args, **kwargs)
         if result.action == InterceptorAction.DENY:
-            raise RuntimeError(f"DharaHIL denied tool {tool_name}: {result.reason}")
+            raise Denied(
+                f"DharaHIL denied tool {tool_name}: {result.reason}",
+                tool_name=tool_name,
+                request_id=result.request_id,
+            )
 
         # REQUIRE_APPROVAL: enter the approval / revision loop.
         request_id = result.request_id
@@ -93,7 +101,7 @@ def wrap_tool_with_dharahil(
                 # The gateway, not the resume payload, is the source of truth:
                 # confirm it recorded the approval and run the exact args the
                 # human approved (they may have edited them).
-                approved = await _confirmed_args(dhara_client, request_id)
+                approved = await _confirmed_args(dhara_client, request_id, tool_name)
                 if approved is not None:
                     kwargs.clear()
                     kwargs.update(approved)
@@ -102,8 +110,11 @@ def wrap_tool_with_dharahil(
                 return await tool(*args, **kwargs)
 
             if decision == "reject":
-                raise RuntimeError(
-                    f"Tool {tool_name} rejected by human: {decision_payload.get('note')}"
+                raise Rejected(
+                    f"Tool {tool_name} rejected by human: {decision_payload.get('note')}",
+                    tool_name=tool_name,
+                    request_id=request_id,
+                    note=decision_payload.get("note"),
                 )
 
             if decision == "revise":
@@ -139,8 +150,10 @@ def wrap_tool_with_dharahil(
                         if new_status == "AUTO_ALLOWED":
                             return await tool(*args, **kwargs)
                         if new_status == "AUTO_DENIED":
-                            raise RuntimeError(
-                                f"DharaHIL denied revised tool {tool_name}: policy auto-denied"
+                            raise Denied(
+                                f"DharaHIL denied revised tool {tool_name}: policy auto-denied",
+                                tool_name=tool_name,
+                                request_id=request_id,
                             )
                     else:
                         # Replay: version was already submitted, just bump.

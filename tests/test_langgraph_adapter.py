@@ -13,6 +13,7 @@ sys.modules["langgraph"] = mock_langgraph
 sys.modules["langgraph.types"] = mock_langgraph.types
 sys.modules["langgraph.graph"] = mock_langgraph.graph
 
+from dharahil import Denied, NotApproved, NotExecutable, Rejected
 from dharahil.client import DharaHILClient
 from dharahil.interceptor import InterceptorAction, InterceptorResult
 from dharahil.langgraph_adapter import wrap_tool_with_dharahil
@@ -334,3 +335,65 @@ async def test_resume_approve_without_gateway_approval_refuses(client):
         with pytest.raises(RuntimeError, match="has not approved"):
             await wrapped(to="bob@example.com")
     tool.assert_not_called()
+
+
+async def _refusal(client, result):
+    """Run the wrapped tool, expect a refusal, and check the tool did not run."""
+    tool = AsyncMock()
+    client.before_execute = AsyncMock(return_value=result)
+    wrapped = wrap_tool_with_dharahil(tool, dhara_client=client, tool_name="send_email")
+    with pytest.raises(NotApproved) as excinfo:
+        await wrapped(to="a@b.com")
+    tool.assert_not_called()
+    assert isinstance(excinfo.value, RuntimeError)
+    assert excinfo.value.tool_name == "send_email"
+    return excinfo.value
+
+
+@pytest.mark.asyncio
+async def test_policy_deny_raises_denied(client):
+    err = await _refusal(client, _deny_result())
+    assert type(err) is Denied
+    assert str(err) == "DharaHIL denied tool send_email: policy denied"
+    assert err.request_id is None
+
+
+@pytest.mark.asyncio
+async def test_reject_raises_rejected(client):
+    mock_interrupt.return_value = {"decision": "reject", "note": "no"}
+    err = await _refusal(client, _require_approval_result())
+    assert type(err) is Rejected
+    assert str(err) == "Tool send_email rejected by human: no"
+    assert (err.request_id, err.note) == ("req-1", "no")
+
+
+@pytest.mark.asyncio
+async def test_unapproved_status_raises_not_executable(client):
+    mock_interrupt.return_value = {"decision": "approve"}
+    client.get_request = AsyncMock(return_value={"status": "EXPIRED"})
+    err = await _refusal(client, _require_approval_result())
+    assert type(err) is NotExecutable
+    assert str(err) == (
+        "DharaHIL has not approved request req-1 (status=EXPIRED); refusing to execute"
+    )
+    assert (err.request_id, err.status) == ("req-1", "EXPIRED")
+
+
+@pytest.mark.asyncio
+async def test_auto_denied_revision_raises_denied(client):
+    mock_interrupt.return_value = {"decision": "revise", "updated_args": {"to": "c@d.com"}}
+    client.submit_proposal_update = AsyncMock(return_value={"version": 2, "status": "AUTO_DENIED"})
+    err = await _refusal(client, _require_approval_result())
+    assert type(err) is Denied
+    assert str(err) == "DharaHIL denied revised tool send_email: policy auto-denied"
+    assert err.request_id == "req-1"
+
+
+@pytest.mark.asyncio
+async def test_invalid_decision_is_not_a_refusal(client):
+    mock_interrupt.return_value = {"decision": "bogus"}
+    client.before_execute = AsyncMock(return_value=_require_approval_result())
+    wrapped = wrap_tool_with_dharahil(AsyncMock(), dhara_client=client, tool_name="send_email")
+    with pytest.raises(RuntimeError, match="Invalid decision") as excinfo:
+        await wrapped(to="a@b.com")
+    assert not isinstance(excinfo.value, NotApproved)
