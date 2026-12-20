@@ -124,6 +124,31 @@ result = await wrapped_tool(
 )
 ```
 
+### Errors
+
+`wrap_tool_with_dharahil` raises a subclass of `NotApproved` when the tool must not run. `NotApproved` is a `RuntimeError`, and has `tool_name` and `request_id`.
+
+| Exception | Cause | Extra attribute |
+| --- | --- | --- |
+| `Rejected` | A human rejected the request | `note` |
+| `Denied` | Policy denied the call, or a revision of it | none (`request_id` is `None` on the first call) |
+| `NotExecutable` | The gateway status is not `APPROVED` or `AUTO_ALLOWED` (for example, expired) | `status` |
+
+Other errors, such as HTTP failures and an invalid decision, are not `NotApproved`.
+
+```python
+from dharahil import NotApproved, Rejected
+
+try:
+    await wrapped_tool(to="user@example.com")
+except Rejected as e:
+    print(f"A reviewer said no: {e.note}")
+except NotApproved as e:
+    print(f"Not executed: {e}")
+```
+
+`run_approval_loop` and the CrewAI adapter do not raise these. They return the outcome.
+
 ### `ToolExecutionInterceptor`
 
 Abstract base class for building custom interceptors. `DharaHILClient` extends this.
